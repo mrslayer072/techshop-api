@@ -1,0 +1,74 @@
+# Dev/local compose stack.
+#
+# Not intended for production — production should bring its own managed
+# Postgres + Redis, and the API container should be orchestrated by
+# whatever platform is in use (Fly, Railway, ECS, k8s).
+#
+# Usage:
+#   docker compose up -d        # start db + redis + api
+#   docker compose logs -f api  # tail API logs
+#   docker compose down -v      # stop and wipe volumes
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: techshop
+      POSTGRES_PASSWORD: techshop_pass
+      POSTGRES_DB: techshop
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      # pg_isready short-circuits fast; we wait on this before starting the
+      # api container so Prisma doesn't error out on first connect.
+      test: ["CMD-SHELL", "pg_isready -U techshop -d techshop"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      PORT: 4000
+      DATABASE_URL: postgresql://techshop:techshop_pass@postgres:5432/techshop
+      REDIS_URL: redis://redis:6379
+      # Override these in a local .env that docker-compose reads, or pass
+      # -e flags at runtime. Defaults here are fine for a throwaway dev stack.
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:-dev-access-secret-change-me-to-at-least-32-chars}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:-dev-refresh-secret-change-me-to-at-least-32-chars}
+      JWT_ACCESS_EXPIRY: 15m
+      JWT_REFRESH_EXPIRY: 7d
+      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:3000}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@techshop.ir}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-AdminPass123!}
+    ports:
+      - "4000:4000"
+
+volumes:
+  postgres_data:
+  redis_data:
